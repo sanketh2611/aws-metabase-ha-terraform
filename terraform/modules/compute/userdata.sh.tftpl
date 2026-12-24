@@ -1,0 +1,86 @@
+#!/bin/bash
+set -euo pipefail
+
+export AWS_DEFAULT_REGION="${region}"
+
+dnf install -y docker jq
+
+systemctl enable --now docker
+systemctl enable --now amazon-ssm-agent
+
+# Download RDS certificate bundle
+mkdir -p /opt/metabase
+
+curl --fail --retry 5 \
+  https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem \
+  -o /opt/metabase/rds-ca.pem
+
+chmod 644 /opt/metabase/rds-ca.pem
+
+# Retrieve secrets
+DB_SECRET=""
+APP_SECRET=""
+SECRETS_READY=false
+
+for i in $(seq 1 12); do
+  if DB_SECRET=$(aws secretsmanager get-secret-value \
+    --region "${region}" \
+    --secret-id "${db_secret_arn}" \
+    --query SecretString \
+    --output text) && \
+    APP_SECRET=$(aws secretsmanager get-secret-value \
+    --region "${region}" \
+    --secret-id "${app_secret_arn}" \
+    --query SecretString \
+    --output text); then
+
+    SECRETS_READY=true
+    break
+  fi
+
+  sleep 10
+done
+
+if [ "$SECRETS_READY" != "true" ]; then
+  echo "ERROR: Failed to retrieve required secrets"
+  exit 1
+fi
+
+echo "Successfully retrieved secrets"
+
+# Parse credentials
+MB_DB_USER=$(echo "$DB_SECRET" | jq -er '.username')
+MB_DB_PASS=$(echo "$DB_SECRET" | jq -er '.password')
+
+MB_ENCRYPTION_SECRET_KEY=$(echo "$APP_SECRET" | jq -er '.encryption_key')
+MB_SESSION_SECRET_KEY=$(echo "$APP_SECRET" | jq -er '.session_key')
+
+export MB_DB_USER MB_DB_PASS
+export MB_ENCRYPTION_SECRET_KEY MB_SESSION_SECRET_KEY
+
+export MB_DB_CONNECTION_URI="jdbc:postgresql://${db_address}:${db_port}/${db_name}?sslmode=verify-full&sslrootcert=/certs/rds-ca.pem"
+
+# Pull official Metabase image
+docker pull "${metabase_image}"
+
+# Start Metabase
+docker run -d \
+  --name metabase \
+  --restart unless-stopped \
+  -p 3000:3000 \
+  -e MB_DB_CONNECTION_URI \
+  -e MB_DB_USER \
+  -e MB_DB_PASS \
+  -e MB_ENCRYPTION_SECRET_KEY \
+  -e MB_SESSION_SECRET_KEY \
+  -v /opt/metabase/rds-ca.pem:/certs/rds-ca.pem:ro \
+  --log-driver awslogs \
+  --log-opt awslogs-region="${region}" \
+  --log-opt awslogs-group="${log_group}" \
+  "${metabase_image}"
+
+unset DB_SECRET APP_SECRET
+unset MB_DB_USER MB_DB_PASS
+unset MB_ENCRYPTION_SECRET_KEY MB_SESSION_SECRET_KEY
+
+echo "Metabase container launched successfully"
