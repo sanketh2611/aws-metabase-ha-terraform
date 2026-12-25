@@ -6,6 +6,15 @@ resource "aws_db_subnet_group" "main" {
 resource "aws_db_instance" "main" {
   identifier = "${var.name}-postgres"
 
+  copy_tags_to_snapshot = true
+
+  performance_insights_enabled          = true
+  performance_insights_retention_period = 7
+
+  enabled_cloudwatch_logs_exports = ["postgresql", "upgrade"]
+
+  depends_on = [aws_cloudwatch_log_group.rds]
+
   engine         = "postgres"
   engine_version = "16"
   instance_class = var.instance_class
@@ -31,15 +40,18 @@ resource "aws_db_instance" "main" {
 
   auto_minor_version_upgrade = true
 
-  deletion_protection = var.multi_az && !var.disposable_lab
-  skip_final_snapshot = !var.multi_az || var.disposable_lab
-  final_snapshot_identifier = (
-    var.multi_az && !var.disposable_lab
-    ? "${var.name}-final"
-    : null
-  )
+  deletion_protection       = var.multi_az && !var.disposable_lab
+  skip_final_snapshot       = !var.multi_az || var.disposable_lab
+  final_snapshot_identifier = var.multi_az && !var.disposable_lab ? "${var.name}-final" : null
 
   tags = {
     Name = "${var.name}-postgres"
   }
+}
+
+resource "aws_cloudwatch_log_group" "rds" {
+  for_each = toset(["postgresql", "upgrade"])
+
+  name              = "/aws/rds/instance/${var.name}-postgres/${each.key}"
+  retention_in_days = 7
 }

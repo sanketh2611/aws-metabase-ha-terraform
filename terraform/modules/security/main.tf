@@ -17,6 +17,7 @@ resource "aws_security_group" "database" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "alb_http" {
+  description       = "Allow HTTP from approved CIDR"
   security_group_id = aws_security_group.alb.id
   cidr_ipv4         = var.allowed_cidr
   ip_protocol       = "tcp"
@@ -25,6 +26,7 @@ resource "aws_vpc_security_group_ingress_rule" "alb_http" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "alb_https" {
+  description       = "Allow HTTPS from approved CIDR"
   security_group_id = aws_security_group.alb.id
   cidr_ipv4         = var.allowed_cidr
   ip_protocol       = "tcp"
@@ -33,6 +35,7 @@ resource "aws_vpc_security_group_ingress_rule" "alb_https" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "alb_to_app" {
+  description                  = "Allow ALB traffic to Metabase"
   security_group_id            = aws_security_group.alb.id
   referenced_security_group_id = aws_security_group.app.id
   ip_protocol                  = "tcp"
@@ -41,6 +44,7 @@ resource "aws_vpc_security_group_egress_rule" "alb_to_app" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "app_from_alb" {
+  description                  = "Allow Metabase traffic from ALB"
   security_group_id            = aws_security_group.app.id
   referenced_security_group_id = aws_security_group.alb.id
   ip_protocol                  = "tcp"
@@ -49,6 +53,7 @@ resource "aws_vpc_security_group_ingress_rule" "app_from_alb" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "app_https" {
+  description       = "Allow outbound HTTPS"
   security_group_id = aws_security_group.app.id
   cidr_ipv4         = "0.0.0.0/0"
   ip_protocol       = "tcp"
@@ -57,6 +62,7 @@ resource "aws_vpc_security_group_egress_rule" "app_https" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "app_to_db" {
+  description                  = "Allow outbound PostgreSQL traffic"
   security_group_id            = aws_security_group.app.id
   referenced_security_group_id = aws_security_group.database.id
   ip_protocol                  = "tcp"
@@ -65,6 +71,7 @@ resource "aws_vpc_security_group_egress_rule" "app_to_db" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "db_from_app" {
+  description                  = "Allow PostgreSQL traffic from Metabase"
   security_group_id            = aws_security_group.database.id
   referenced_security_group_id = aws_security_group.app.id
   ip_protocol                  = "tcp"

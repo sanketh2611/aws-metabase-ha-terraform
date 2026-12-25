@@ -144,3 +144,11 @@ resource "aws_route_table_association" "database" {
   subnet_id      = aws_subnet.database[each.key].id
   route_table_id = aws_route_table.database.id
 }
+
+resource "aws_default_security_group" "default" {
+  vpc_id = aws_vpc.main.id
+
+  tags = {
+    Name = "${var.name}-default-sg"
+  }
+}
