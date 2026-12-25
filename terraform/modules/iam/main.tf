@@ -30,6 +30,8 @@ resource "aws_secretsmanager_secret_version" "app" {
 resource "aws_iam_role" "ec2" {
   name = "${var.name}-ec2-role"
 
+  permissions_boundary = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/metabase-ec2-permissions-boundary"
+
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
 

@@ -1,0 +1,89 @@
+name: Terraform Deployment
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        type: choice
+        options:
+          - dev
+          - prod
+        required: true
+      action:
+        type: choice
+        options:
+          - apply
+          - destroy
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+  id-token: write
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    concurrency:
+      group: terraform-${{ inputs.environment }}
+      cancel-in-progress: false
+
+    defaults:
+      run:
+        working-directory: terraform/environments/${{ inputs.environment }}
+
+    env:
+      TF_IN_AUTOMATION: "true"
+      TF_VAR_allowed_cidr: ${{ secrets.TF_ALLOWED_CIDR }}
+      TF_VAR_alert_email: ${{ secrets.TF_ALERT_EMAIL }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e
+        with:
+          terraform_version: ${{ vars.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      
+      - name: Require Successful CI
+        if: inputs.action == 'apply'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run list \
+            --repo "$GITHUB_REPOSITORY" \
+            --workflow terraform-ci.yml \
+            --branch main \
+            --commit "$GITHUB_SHA" \
+            --status success \
+            --limit 1 \
+            --json conclusion \
+            --jq 'length == 1' | grep -qx true
+          
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Terraform Init
+        run: terraform init -input=false -lockfile=readonly
+
+      - name: Terraform Validate
+        run: terraform validate
+
+      - name: Generate Plan
+        env:
+          ACTION: ${{ inputs.action }}
+        run: |
+          if [ "$ACTION" = "destroy" ]; then
+            terraform plan -destroy -input=false -out=deployment.tfplan
+          else
+            terraform plan -input=false -out=deployment.tfplan
+          fi
+
+      - name: Execute Plan
+        run: terraform apply -input=false deployment.tfplan
