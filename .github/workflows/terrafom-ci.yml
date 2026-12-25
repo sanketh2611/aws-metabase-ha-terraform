@@ -44,7 +44,7 @@ jobs:
 
   plan:
     name: Terraform Plan (${{ matrix.environment }})
-    needs: validate
+    needs: [validate,security_scan]
 
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
 
@@ -93,3 +93,23 @@ jobs:
           TF_VAR_allowed_cidr: ${{ secrets.TF_ALLOWED_CIDR }}
           TF_VAR_alert_email: ${{ secrets.TF_ALERT_EMAIL }}
         run: terraform plan -input=false -no-color -lock-timeout=2m
+
+  security_scan:
+    name: Checkov Security Scan
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Run Checkov
+        uses: bridgecrewio/checkov-action@99bb2caf247dfd9f03cf984373bc6043d4e32ebf # v12.1347.0
+        with:
+          directory: terraform
+          framework: terraform
+          output_format: cli
+          compact: true
+          quiet: true
+          soft_fail: true
