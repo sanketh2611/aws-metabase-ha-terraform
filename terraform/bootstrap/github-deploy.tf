@@ -12,7 +12,13 @@ resource "aws_iam_role" "github_deploy" {
       Condition = {
         StringEquals = {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-          "token.actions.githubusercontent.com:sub" = "repo:sanketh2611@217607202/aws-metabase-ha-terraform@1510054481:ref:refs/heads/main"
+        }
+
+        StringLike = {
+          "token.actions.githubusercontent.com:sub" = [
+            "repo:sanketh2611@217607202/aws-metabase-ha-terraform@1510054481:environment:dev",
+            "repo:sanketh2611@217607202/aws-metabase-ha-terraform@1510054481:environment:prod"
+          ]
         }
       }
     }]
