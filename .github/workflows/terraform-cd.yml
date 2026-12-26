@@ -1,19 +1,18 @@
 name: Terraform Deployment
 
 on:
+  workflow_run:
+    workflows: ["Terraform CI"]
+    types: [completed]
+
   workflow_dispatch:
     inputs:
       environment:
         type: choice
+        description: Environment to destroy
         options:
           - dev
           - prod
-        required: true
-      action:
-        type: choice
-        options:
-          - apply
-          - destroy
         required: true
 
 permissions:
@@ -21,50 +20,49 @@ permissions:
   actions: read
   id-token: write
 
+env:
+  TF_IN_AUTOMATION: "true"
+
 jobs:
-  deploy:
-    if: github.ref == 'refs/heads/main'
+  deploy-dev:
+    name: Deploy Dev
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+
     runs-on: ubuntu-latest
+    environment: dev
 
     concurrency:
-      group: terraform-${{ inputs.environment }}
+      group: terraform-dev
       cancel-in-progress: false
 
     defaults:
       run:
-        working-directory: terraform/environments/${{ inputs.environment }}
+        working-directory: terraform/environments/dev
 
     env:
-      TF_IN_AUTOMATION: "true"
       TF_VAR_allowed_cidr: ${{ secrets.TF_ALLOWED_CIDR }}
       TF_VAR_alert_email: ${{ secrets.TF_ALERT_EMAIL }}
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
 
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e
         with:
           terraform_version: ${{ vars.TERRAFORM_VERSION }}
           terraform_wrapper: false
-      
-      - name: Require Successful CI
-        if: inputs.action == 'apply'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh run list \
-            --repo "$GITHUB_REPOSITORY" \
-            --workflow terraform-ci.yml \
-            --branch main \
-            --commit "$GITHUB_SHA" \
-            --status success \
-            --limit 1 \
-            --json conclusion \
-            --jq 'length == 1' | grep -qx true
-          
-      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: us-east-1
@@ -76,14 +74,113 @@ jobs:
         run: terraform validate
 
       - name: Generate Plan
-        env:
-          ACTION: ${{ inputs.action }}
-        run: |
-          if [ "$ACTION" = "destroy" ]; then
-            terraform plan -destroy -input=false -out=deployment.tfplan
-          else
-            terraform plan -input=false -out=deployment.tfplan
-          fi
+        run: terraform plan -input=false -out=deployment.tfplan
 
       - name: Execute Plan
+        run: terraform apply -input=false deployment.tfplan
+
+  deploy-prod:
+    name: Deploy Prod
+    needs: deploy-dev
+
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      needs.deploy-dev.result == 'success'
+
+    runs-on: ubuntu-latest
+    environment: prod
+
+    concurrency:
+      group: terraform-prod
+      cancel-in-progress: false
+
+    defaults:
+      run:
+        working-directory: terraform/environments/prod
+
+    env:
+      TF_VAR_allowed_cidr: ${{ secrets.TF_ALLOWED_CIDR }}
+      TF_VAR_alert_email: ${{ secrets.TF_ALERT_EMAIL }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e
+        with:
+          terraform_version: ${{ vars.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Terraform Init
+        run: terraform init -input=false -lockfile=readonly
+
+      - name: Terraform Validate
+        run: terraform validate
+
+      - name: Generate Plan
+        run: terraform plan -input=false -out=deployment.tfplan
+
+      - name: Execute Plan
+        run: terraform apply -input=false deployment.tfplan
+
+  destroy:
+    name: Manual Terraform Destroy
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main'
+
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+
+    concurrency:
+      group: terraform-${{ inputs.environment }}
+      cancel-in-progress: false
+
+    defaults:
+      run:
+        working-directory: terraform/environments/${{ inputs.environment }}
+
+    env:
+      TF_VAR_allowed_cidr: ${{ secrets.TF_ALLOWED_CIDR }}
+      TF_VAR_alert_email: ${{ secrets.TF_ALERT_EMAIL }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e
+        with:
+          terraform_version: ${{ vars.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Terraform Init
+        run: terraform init -input=false -lockfile=readonly
+
+      - name: Generate Destroy Plan
+        run: terraform plan -destroy -input=false -out=deployment.tfplan
+
+      - name: Execute Destroy
         run: terraform apply -input=false deployment.tfplan
